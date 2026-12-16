@@ -1,5 +1,12 @@
 ﻿import 'package:dio/dio.dart';
 
+class AuthSessionException implements Exception {
+  AuthSessionException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
 class MobileAuthApi {
   MobileAuthApi({Dio? dio})
     : _dio =
@@ -35,7 +42,7 @@ class MobileAuthApi {
 
       return Map<String, dynamic>.from(response.data as Map);
     } on DioException catch (error) {
-      throw _getErrorMessage(error);
+      throw Exception(_getErrorMessage(error));
     }
   }
 
@@ -51,7 +58,7 @@ class MobileAuthApi {
 
       return Map<String, dynamic>.from(response.data as Map);
     } on DioException catch (error) {
-      throw _getErrorMessage(error);
+      throw Exception(_getErrorMessage(error));
     }
   }
 
@@ -64,7 +71,12 @@ class MobileAuthApi {
 
       return Map<String, dynamic>.from(response.data as Map);
     } on DioException catch (error) {
-      throw _getErrorMessage(error);
+      final statusCode = error.response?.statusCode ?? 0;
+      final message = _getErrorMessage(error);
+      if (statusCode == 401) {
+        throw AuthSessionException(message);
+      }
+      throw Exception(message);
     }
   }
 
@@ -87,7 +99,12 @@ class MobileAuthApi {
 
       return Map<String, dynamic>.from(response.data as Map);
     } on DioException catch (error) {
-      throw _getErrorMessage(error);
+      final statusCode = error.response?.statusCode ?? 0;
+      final message = _getErrorMessage(error);
+      if (statusCode == 401) {
+        throw AuthSessionException(message);
+      }
+      throw Exception(message);
     }
   }
 
@@ -95,7 +112,7 @@ class MobileAuthApi {
     try {
       await _dio.post('/auth/logout', data: {'refreshToken': refreshToken});
     } on DioException catch (error) {
-      throw _getErrorMessage(error);
+      throw Exception(_getErrorMessage(error));
     }
   }
 

@@ -279,7 +279,7 @@ class AuthDemoNotifier extends Notifier<UserAuthState> {
     required String phone,
     String? email,
   }) async {
-    final accessToken = state.accessToken;
+    var accessToken = state.accessToken;
 
     if (!state.isSignedIn || accessToken == null || accessToken.isEmpty) {
       throw Exception('Please recover your account again.');
@@ -287,13 +287,27 @@ class AuthDemoNotifier extends Notifier<UserAuthState> {
 
     state = state.copyWith(clearRegistrationError: true);
 
-    try {
-      final response = await _api.updateProfile(
-        accessToken: accessToken,
+    Future<Map<String, dynamic>> submit(String token) {
+      return _api.updateProfile(
+        accessToken: token,
         fullName: fullName,
         phone: phone,
         email: email,
       );
+    }
+
+    try {
+      Map<String, dynamic> response;
+      try {
+        response = await submit(accessToken);
+      } on AuthSessionException {
+        await refreshSession();
+        accessToken = state.accessToken;
+        if (accessToken == null || accessToken.isEmpty) {
+          throw Exception('Please recover your account again.');
+        }
+        response = await submit(accessToken);
+      }
 
       if (response['success'] != true || response['data'] is! Map) {
         throw Exception(
