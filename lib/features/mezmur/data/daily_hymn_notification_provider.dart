@@ -33,11 +33,16 @@ class DailyHymnNotificationNotifier
   static const String _eveningKey = 'daily_hymn_evening_notification';
 
   bool _userChangedSettings = false;
+  Future<void>? _loadFuture;
 
   @override
   DailyHymnNotificationSettings build() {
-    _loadSavedSettings();
+    _loadFuture = _loadSavedSettings();
     return const DailyHymnNotificationSettings();
+  }
+
+  Future<void> ensureLoaded() async {
+    await (_loadFuture ?? Future<void>.value());
   }
 
   Future<void> _loadSavedSettings() async {
@@ -54,18 +59,18 @@ class DailyHymnNotificationNotifier
   Future<void> setMorningEnabled(bool enabled) async {
     _userChangedSettings = true;
 
-    state = state.copyWith(morningEnabled: enabled);
-
     final preferences = await SharedPreferences.getInstance();
     await preferences.setBool(_morningKey, enabled);
+
+    state = state.copyWith(morningEnabled: enabled);
   }
 
   Future<void> setEveningEnabled(bool enabled) async {
     _userChangedSettings = true;
 
-    state = state.copyWith(eveningEnabled: enabled);
-
     final preferences = await SharedPreferences.getInstance();
     await preferences.setBool(_eveningKey, enabled);
+
+    state = state.copyWith(eveningEnabled: enabled);
   }
 }

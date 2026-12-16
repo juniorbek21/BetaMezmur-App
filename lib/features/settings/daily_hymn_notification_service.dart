@@ -6,6 +6,20 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../mezmur/domain/content_models.dart';
 
+class DailyHymnPermissionStatus {
+  const DailyHymnPermissionStatus({
+    required this.notificationsGranted,
+    required this.exactAlarmsGranted,
+    required this.unsupported,
+  });
+
+  final bool notificationsGranted;
+  final bool exactAlarmsGranted;
+  final bool unsupported;
+
+  bool get canSchedule => notificationsGranted && exactAlarmsGranted;
+}
+
 class DailyHymnNotificationService {
   DailyHymnNotificationService._();
 
@@ -28,9 +42,9 @@ class DailyHymnNotificationService {
   Future<void> initialize({
     required void Function(String? payload) onNotificationTap,
   }) async {
-    _onNotificationTap = onNotificationTap;
-
     if (!_isSupportedPlatform || _initialized) return;
+
+    _onNotificationTap = onNotificationTap;
 
     tz_data.initializeTimeZones();
 
@@ -51,9 +65,17 @@ class DailyHymnNotificationService {
     _initialized = true;
   }
 
-  Future<bool> requestPermissions() async {
-    if (!_isSupportedPlatform || !_initialized) {
-      return false;
+  Future<DailyHymnPermissionStatus> requestPermissions() async {
+    if (!_isSupportedPlatform) {
+      return const DailyHymnPermissionStatus(
+        notificationsGranted: false,
+        exactAlarmsGranted: false,
+        unsupported: true,
+      );
+    }
+
+    if (!_initialized) {
+      throw StateError('Daily Hymn notifications must be initialized first.');
     }
 
     final android = _notifications
@@ -61,15 +83,24 @@ class DailyHymnNotificationService {
           AndroidFlutterLocalNotificationsPlugin
         >();
 
-    if (android == null) return false;
+    if (android == null) {
+      return const DailyHymnPermissionStatus(
+        notificationsGranted: false,
+        exactAlarmsGranted: false,
+        unsupported: true,
+      );
+    }
 
-    final notificationsGranted = await android.requestNotificationsPermission();
+    final notificationsGranted =
+        await android.requestNotificationsPermission() ?? true;
+    final exactAlarmsGranted =
+        await android.requestExactAlarmsPermission() ?? true;
 
-    if (notificationsGranted != true) return false;
-
-    final exactAlarmsGranted = await android.requestExactAlarmsPermission();
-
-    return exactAlarmsGranted == true;
+    return DailyHymnPermissionStatus(
+      notificationsGranted: notificationsGranted,
+      exactAlarmsGranted: exactAlarmsGranted,
+      unsupported: false,
+    );
   }
 
   Future<void> syncNotifications({
@@ -77,6 +108,7 @@ class DailyHymnNotificationService {
     required bool eveningEnabled,
     required bool isOromo,
     required List<HymnItem> hymns,
+    bool exactAlarmsGranted = true,
   }) async {
     if (!_initialized) {
       throw StateError('Daily Hymn notifications must be initialized first.');
@@ -101,70 +133,107 @@ class DailyHymnNotificationService {
     }
 
     final now = tz.TZDateTime.now(tz.local);
+    final scheduleMode = exactAlarmsGranted
+        ? AndroidScheduleMode.exactAllowWhileIdle
+        : AndroidScheduleMode.inexactAllowWhileIdle;
 
-    for (var day = 0; day < _scheduleDays; day++) {
-      final date = DateTime(now.year, now.month, now.day + day);
+    Future<void> scheduleAll(AndroidScheduleMode mode) async {
+      for (var day = 0; day < _scheduleDays; day++) {
+        final date = DateTime(now.year, now.month, now.day + day);
 
-      final dayNumber = DateTime.utc(
-        date.year,
-        date.month,
-        date.day,
-      ).difference(DateTime.utc(2026, 1, 1)).inDays;
-
-      final morningIndex = dayNumber % hymns.length;
-      final eveningIndex = (morningIndex + 1) % hymns.length;
-
-      final morningHymn = hymns[morningIndex];
-      final eveningHymn = hymns[eveningIndex];
-
-      if (morningEnabled) {
-        final morningTime = tz.TZDateTime(
-          tz.local,
+        final dayNumber = DateTime.utc(
           date.year,
           date.month,
           date.day,
-          6,
-        );
+        ).difference(DateTime.utc(2026, 1, 1)).inDays;
 
-        if (morningTime.isAfter(now)) {
-          await _scheduleHymn(
-            id: _notificationId(date, false),
-            scheduledDate: morningTime,
-            hymnId: morningHymn.id,
-            hymnNumber: morningHymn.hymnNumber,
-            hymnTitle: isOromo
-                ? morningHymn.oromoTitle
-                : morningHymn.amharicTitle,
-            isMorning: true,
-            isOromo: isOromo,
+        final morningIndex = dayNumber % hymns.length;
+        final eveningIndex = (morningIndex + 1) % hymns.length;
+
+        final morningHymn = hymns[morningIndex];
+        final eveningHymn = hymns[eveningIndex];
+
+        if (morningEnabled) {
+          final morningTime = tz.TZDateTime(
+            tz.local,
+            date.year,
+            date.month,
+            date.day,
+            6,
           );
+
+          if (morningTime.isAfter(now)) {
+            await _scheduleHymn(
+              id: _notificationId(date, false),
+              scheduledDate: morningTime,
+              hymnId: morningHymn.id,
+              hymnNumber: morningHymn.hymnNumber,
+              hymnTitle: isOromo
+                  ? morningHymn.oromoTitle
+                  : morningHymn.amharicTitle,
+              isMorning: true,
+              isOromo: isOromo,
+              androidScheduleMode: mode,
+            );
+          }
         }
-      }
 
-      if (eveningEnabled) {
-        final eveningTime = tz.TZDateTime(
-          tz.local,
-          date.year,
-          date.month,
-          date.day,
-          18,
-        );
-
-        if (eveningTime.isAfter(now)) {
-          await _scheduleHymn(
-            id: _notificationId(date, true),
-            scheduledDate: eveningTime,
-            hymnId: eveningHymn.id,
-            hymnNumber: eveningHymn.hymnNumber,
-            hymnTitle: isOromo
-                ? eveningHymn.oromoTitle
-                : eveningHymn.amharicTitle,
-            isMorning: false,
-            isOromo: isOromo,
+        if (eveningEnabled) {
+          final eveningTime = tz.TZDateTime(
+            tz.local,
+            date.year,
+            date.month,
+            date.day,
+            18,
           );
+
+          if (eveningTime.isAfter(now)) {
+            await _scheduleHymn(
+              id: _notificationId(date, true),
+              scheduledDate: eveningTime,
+              hymnId: eveningHymn.id,
+              hymnNumber: eveningHymn.hymnNumber,
+              hymnTitle: isOromo
+                  ? eveningHymn.oromoTitle
+                  : eveningHymn.amharicTitle,
+              isMorning: false,
+              isOromo: isOromo,
+              androidScheduleMode: mode,
+            );
+          }
         }
       }
     }
+
+    try {
+      await scheduleAll(scheduleMode);
+    } catch (error) {
+      if (scheduleMode == AndroidScheduleMode.exactAllowWhileIdle) {
+        // Retry with inexact scheduling when exact alarms are not permitted.
+        final pendingAfterFailure = await _notifications.pendingNotificationRequests();
+        for (final notification in pendingAfterFailure) {
+          if (notification.id >= _notificationIdOffset &&
+              notification.id < _notificationIdOffset + 10000000) {
+            await _notifications.cancel(id: notification.id);
+          }
+        }
+        await scheduleAll(AndroidScheduleMode.inexactAllowWhileIdle);
+        return;
+      }
+      rethrow;
+    }
+  }
+
+  Future<List<PendingNotificationRequest>> pendingDailyHymnNotifications() async {
+    if (!_initialized) return const <PendingNotificationRequest>[];
+    final pending = await _notifications.pendingNotificationRequests();
+    return pending
+        .where(
+          (notification) =>
+              notification.id >= _notificationIdOffset &&
+              notification.id < _notificationIdOffset + 10000000,
+        )
+        .toList(growable: false);
   }
 
   Future<void> _scheduleHymn({
@@ -175,6 +244,7 @@ class DailyHymnNotificationService {
     required String hymnTitle,
     required bool isMorning,
     required bool isOromo,
+    required AndroidScheduleMode androidScheduleMode,
   }) async {
     final notificationTitle = isOromo
         ? (isMorning ? 'Faaruu Ganamaa' : 'Faaruu Galgalaa')
@@ -200,7 +270,7 @@ class DailyHymnNotificationService {
           icon: '@mipmap/ic_launcher',
         ),
       ),
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      androidScheduleMode: androidScheduleMode,
     );
   }
 

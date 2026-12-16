@@ -115,8 +115,9 @@ class _BetaMezmurAppState extends ConsumerState<BetaMezmurApp> {
     // Load saved notification and language preferences.
     debugPrint('BETA MEZMUR: Loading preferences');
 
-    ref.read(dailyHymnNotificationProvider);
     ref.read(languageProvider);
+    final notificationNotifier = ref.read(dailyHymnNotificationProvider.notifier);
+    await notificationNotifier.ensureLoaded();
 
     final service = DailyHymnNotificationService.instance;
 

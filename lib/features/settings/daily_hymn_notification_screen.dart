@@ -37,25 +37,41 @@ class _DailyHymnNotificationScreenState
     final previousSettings = ref.read(dailyHymnNotificationProvider);
 
     try {
+      var exactAlarmsGranted = true;
+
       if (enabled) {
         await service.initialize(onNotificationTap: (_) {});
 
-        final permissionGranted = await service.requestPermissions();
+        final permissionStatus = await service.requestPermissions();
 
-        if (!permissionGranted) {
+        if (!permissionStatus.notificationsGranted) {
           if (!mounted) return;
 
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
                 isOromo
-                    ? 'Hayyamni beeksisaa ykn hayyamni sa\'aatii sirrii hin kennamne. Mee qindaa\'ina Android ilaala.'
-                    : 'የማሳወቂያ ወይም ትክክለኛ ሰዓት ፈቃድ አልተሰጠም። እባክዎ የAndroid ቅንብሮችን ይመልከቱ።',
+                    ? "Hayyamni beeksisaa hin kennamne. Mee qindaa'ina Android keessatti beeksisa eeyyami."
+                    : '?????? ??? ??????? ???? ?Android ????? ??? ?????? ?????',
               ),
             ),
           );
 
           return;
+        }
+
+        exactAlarmsGranted = permissionStatus.exactAlarmsGranted;
+
+        if (!exactAlarmsGranted && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                isOromo
+                    ? "Hayyamni sa'aatii sirrii hin kennamne. Beeksisni ni hojjetaa, garuu yeroo muraasa duubatti harkifachuu danda'a."
+                    : '?????? ??? ??? ??????? ?????? ???? ?? ??? ???? ?????',
+              ),
+            ),
+          );
         }
       }
 
@@ -73,6 +89,7 @@ class _DailyHymnNotificationScreenState
         eveningEnabled: settings.eveningEnabled,
         isOromo: isOromo,
         hymns: hymns,
+        exactAlarmsGranted: exactAlarmsGranted,
       );
     } catch (error, stackTrace) {
       debugPrint('Daily Hymn notification update failed: $error');
@@ -86,11 +103,12 @@ class _DailyHymnNotificationScreenState
           await notifier.setEveningEnabled(previousSettings.eveningEnabled);
         }
 
+        final hymns = await ref.read(contentAllHymnsProvider.future);
         await service.syncNotifications(
           morningEnabled: previousSettings.morningEnabled,
           eveningEnabled: previousSettings.eveningEnabled,
           isOromo: isOromo,
-          hymns: await ref.read(contentAllHymnsProvider.future),
+          hymns: hymns,
         );
       } catch (rollbackError) {
         debugPrint('Notification rollback failed: $rollbackError');
@@ -101,8 +119,8 @@ class _DailyHymnNotificationScreenState
           SnackBar(
             content: Text(
               isOromo
-                  ? 'Beeksisa jijjiiruun hin danda\'amne.'
-                  : 'የማሳወቂያ ቅንብሩን መቀየር አልተቻለም።',
+                  ? "Beeksisa jijjiiruun hin danda'amne. Mee yeroo muraasa booda irra deebi'i yaali."
+                  : '??????? ???? ??????? ???? ??? ???? ????? ?????',
             ),
           ),
         );
