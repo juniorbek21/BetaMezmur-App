@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -32,12 +31,29 @@ class DailyHymnNotificationService {
   static const int _notificationIdOffset = 100000000;
   static const int _scheduleDays = 30;
 
+  static const String _timeZoneName = 'Africa/Addis_Ababa';
+  static const String _fallbackTimeZoneName = 'Africa/Nairobi';
+
   bool _initialized = false;
+  bool _timeZoneInitialized = false;
 
   void Function(String? payload)? _onNotificationTap;
 
   bool get _isSupportedPlatform =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  void _ensureTimeZoneInitialized() {
+    if (_timeZoneInitialized) return;
+
+    tz_data.initializeTimeZones();
+
+    final locationName = tz.timeZoneDatabase.locations.containsKey(_timeZoneName)
+        ? _timeZoneName
+        : _fallbackTimeZoneName;
+    tz.setLocalLocation(tz.getLocation(locationName));
+
+    _timeZoneInitialized = true;
+  }
 
   Future<void> initialize({
     required void Function(String? payload) onNotificationTap,
@@ -45,11 +61,7 @@ class DailyHymnNotificationService {
     if (!_isSupportedPlatform || _initialized) return;
 
     _onNotificationTap = onNotificationTap;
-
-    tz_data.initializeTimeZones();
-
-    final timezoneInfo = await FlutterTimezone.getLocalTimezone();
-    tz.setLocalLocation(tz.getLocation(timezoneInfo.identifier));
+    _ensureTimeZoneInitialized();
 
     const initializationSettings = InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
@@ -113,6 +125,8 @@ class DailyHymnNotificationService {
     if (!_initialized) {
       throw StateError('Daily Hymn notifications must be initialized first.');
     }
+
+    _ensureTimeZoneInitialized();
 
     // Cancel previously scheduled Daily Hymn notifications only.
     final pending = await _notifications.pendingNotificationRequests();
