@@ -1,7 +1,8 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+﻿import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../domain/content_models.dart';
 import '../providers/content_all_hymns_provider.dart';
+import 'daily_hymn_reminder_state_provider.dart';
 
 class DailyHymns {
   final HymnItem morningHymn;
@@ -13,6 +14,10 @@ class DailyHymns {
     required this.eveningHymn,
     required this.date,
   });
+
+  HymnItem hymnForSlot(DailyHymnSlot slot) {
+    return slot == DailyHymnSlot.morning ? morningHymn : eveningHymn;
+  }
 }
 
 final dailyHymnsProvider = FutureProvider<DailyHymns?>((ref) async {
@@ -23,14 +28,10 @@ final dailyHymnsProvider = FutureProvider<DailyHymns?>((ref) async {
     return null;
   }
 
-  final now = DateTime.now();
-  final selectedDate = DateTime(now.year, now.month, now.day);
+  DailyHymnSchedule.ensureTimeZoneInitialized();
+  final selectedDate = DailyHymnSchedule.currentLocalCalendarDate();
 
-  final dayNumber = DateTime.utc(
-    selectedDate.year,
-    selectedDate.month,
-    selectedDate.day,
-  ).difference(DateTime.utc(2026, 1, 1)).inDays;
+  final dayNumber = DailyHymnSchedule.dayNumberFor(selectedDate);
 
   final morningIndex = dayNumber % hymns.length;
   final eveningIndex = (morningIndex + 1) % hymns.length;
@@ -41,3 +42,10 @@ final dailyHymnsProvider = FutureProvider<DailyHymns?>((ref) async {
     date: selectedDate,
   );
 });
+
+DailyHymnSlot? dailyHymnSlotForId(DailyHymns? dailyHymns, String hymnId) {
+  if (dailyHymns == null) return null;
+  if (dailyHymns.morningHymn.id == hymnId) return DailyHymnSlot.morning;
+  if (dailyHymns.eveningHymn.id == hymnId) return DailyHymnSlot.evening;
+  return null;
+}
