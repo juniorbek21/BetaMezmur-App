@@ -184,60 +184,13 @@ class _SplashRedirect extends ConsumerStatefulWidget {
   ConsumerState<_SplashRedirect> createState() => _SplashRedirectState();
 }
 
-class _SplashRedirectState extends ConsumerState<_SplashRedirect>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  late final Animation<double> _textOpacity;
-  late final Animation<double> _textScale;
-  late final Animation<double> _shimmer;
-
+class _SplashRedirectState extends ConsumerState<_SplashRedirect> {
   bool _navigationScheduled = false;
 
-  @override
-  void initState() {
-    super.initState();
-
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1000),
-    );
-
-    _textOpacity = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.0, 0.7, curve: Curves.easeOut),
-    );
-
-    _textScale = Tween<double>(begin: 0.94, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.0, 0.85, curve: Curves.easeOutCubic),
-      ),
-    );
-
-    _shimmer = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.2, 1.0, curve: Curves.easeInOut),
-      ),
-    );
-
-    _controller.addStatusListener((status) {
-      if (status == AnimationStatus.completed) {
-        _tryNavigate();
-      }
-    });
-
-    _controller.forward();
-  }
-
   void _tryNavigate() {
-    if (!mounted || !_controller.isCompleted || _navigationScheduled) {
-      return;
-    }
+    if (!mounted || _navigationScheduled) return;
 
     final auth = ref.read(authDemoProvider);
-
     if (!auth.isInitialized) return;
 
     _navigationScheduled = true;
@@ -246,7 +199,6 @@ class _SplashRedirectState extends ConsumerState<_SplashRedirect>
       if (!mounted) return;
 
       final latestAuth = ref.read(authDemoProvider);
-
       if (!latestAuth.isInitialized) {
         _navigationScheduled = false;
         return;
@@ -261,78 +213,19 @@ class _SplashRedirectState extends ConsumerState<_SplashRedirect>
   }
 
   @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authDemoProvider);
 
-    // Navigate when both authentication and splash animation are ready.
-    if (auth.isInitialized && _controller.isCompleted) {
+    // Native startup branding (logo + letter-by-letter text) is shown once by
+    // the Android launch presentation. Keep this route as a non-branded handoff
+    // only to avoid a second splash/logo/text screen.
+    if (auth.isInitialized) {
       _tryNavigate();
     }
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF1EFF4),
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Image.asset(
-              'lib/assets/branding/betamezmur_symbol_transparent.png',
-              width: 140,
-              height: 140,
-              fit: BoxFit.contain,
-            ),
-
-            const SizedBox(height: 18),
-
-            AnimatedBuilder(
-              animation: _controller,
-              builder: (context, child) {
-                return FadeTransition(
-                  opacity: _textOpacity,
-                  child: ScaleTransition(
-                    scale: _textScale,
-                    child: ShaderMask(
-                      blendMode: BlendMode.srcIn,
-                      shaderCallback: (bounds) {
-                        final shift = _shimmer.value * 2.0;
-
-                        return LinearGradient(
-                          begin: Alignment(-1.5 + shift, 0),
-                          end: Alignment(-0.5 + shift, 0),
-                          colors: const [
-                            Color(0xFF9781B4),
-                            Color(0xFF9781B4),
-                            Color(0xFFFFFFFF),
-                            Color(0xFF9781B4),
-                            Color(0xFF9781B4),
-                          ],
-                          stops: const [0.0, 0.35, 0.5, 0.65, 1.0],
-                        ).createShader(bounds);
-                      },
-                      child: child,
-                    ),
-                  ),
-                );
-              },
-              child: const Text(
-                'BetaMezmur',
-                style: TextStyle(
-                  color: Color(0xFF9781B4),
-                  fontSize: 27,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 0.6,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+    return const Scaffold(
+      backgroundColor: Color(0xFFF1EFF4),
+      body: SizedBox.expand(),
     );
   }
 }
