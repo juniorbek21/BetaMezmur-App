@@ -11,20 +11,31 @@ class LanguageNotifier extends Notifier<AppLanguage> {
   static const String _languageKey = 'app_language';
 
   bool _userChangedLanguage = false;
+  bool _loaded = false;
+  Future<void>? _loadFuture;
 
   @override
   AppLanguage build() {
-    _loadSavedLanguage();
+    _loadFuture = _loadSavedLanguage();
     return AppLanguage.oromo;
+  }
+
+  Future<void> ensureLoaded() async {
+    if (_loaded) return;
+    await (_loadFuture ??= _loadSavedLanguage());
   }
 
   Future<void> _loadSavedLanguage() async {
     final preferences = await SharedPreferences.getInstance();
     final savedLanguage = preferences.getString(_languageKey);
 
-    if (!ref.mounted || _userChangedLanguage) return;
+    if (!ref.mounted || _userChangedLanguage) {
+      _loaded = true;
+      return;
+    }
 
     state = savedLanguage == 'am' ? AppLanguage.amharic : AppLanguage.oromo;
+    _loaded = true;
   }
 
   Future<void> changeLanguage(AppLanguage language) async {

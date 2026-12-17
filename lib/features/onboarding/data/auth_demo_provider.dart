@@ -1,4 +1,5 @@
-﻿import 'package:flutter_riverpod/flutter_riverpod.dart';
+﻿import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -86,41 +87,63 @@ class AuthDemoNotifier extends Notifier<UserAuthState> {
   }
 
   Future<void> _loadState() async {
+    final watch = Stopwatch()..start();
+    void log(String message) {
+      debugPrint('[StartupAuth +${watch.elapsedMilliseconds}ms] $message');
+    }
+
     try {
       final prefs = await SharedPreferences.getInstance();
+      final isRegistered = prefs.getBool(_registeredKey) ?? false;
+      final hasSeenWelcome = prefs.getBool(_welcomeKey) ?? false;
+      final fullName = prefs.getString(_fullNameKey);
+      final phoneNumber = prefs.getString(_phoneKey);
+      final email = prefs.getString(_emailKey);
+      final oldAccessToken = prefs.getString(_accessTokenKey);
+      final oldRefreshToken = prefs.getString(_refreshTokenKey);
+      log('prefs loaded (registered=$isRegistered, hasLegacyTokens=${oldAccessToken != null || oldRefreshToken != null})');
 
-      // Read tokens from secure storage first.
-      var accessToken = await _secureStorage.read(key: _accessTokenKey);
+      String? accessToken;
+      String? refreshToken;
 
-      var refreshToken = await _secureStorage.read(key: _refreshTokenKey);
+      // First install / never-registered local state: avoid secure-storage I/O.
+      final mayHaveSession =
+          isRegistered || oldAccessToken != null || oldRefreshToken != null;
+      if (mayHaveSession) {
+        accessToken = await _secureStorage.read(key: _accessTokenKey);
+        refreshToken = await _secureStorage.read(key: _refreshTokenKey);
+        log('secure storage read complete');
 
-      // Migrate tokens saved by the previous app version.
-      if (accessToken == null || refreshToken == null) {
-        final oldAccessToken = prefs.getString(_accessTokenKey);
-        final oldRefreshToken = prefs.getString(_refreshTokenKey);
+        // Migrate tokens saved by the previous app version.
+        if (accessToken == null || refreshToken == null) {
+          if ((accessToken == null || accessToken.isEmpty) &&
+              oldAccessToken != null &&
+              oldAccessToken.isNotEmpty) {
+            accessToken = oldAccessToken;
+            await _secureStorage.write(
+              key: _accessTokenKey,
+              value: oldAccessToken,
+            );
+          }
 
-        if ((accessToken == null || accessToken.isEmpty) &&
-            oldAccessToken != null &&
-            oldAccessToken.isNotEmpty) {
-          accessToken = oldAccessToken;
-          await _secureStorage.write(
-            key: _accessTokenKey,
-            value: oldAccessToken,
-          );
+          if ((refreshToken == null || refreshToken.isEmpty) &&
+              oldRefreshToken != null &&
+              oldRefreshToken.isNotEmpty) {
+            refreshToken = oldRefreshToken;
+            await _secureStorage.write(
+              key: _refreshTokenKey,
+              value: oldRefreshToken,
+            );
+          }
+
+          if (oldAccessToken != null || oldRefreshToken != null) {
+            await prefs.remove(_accessTokenKey);
+            await prefs.remove(_refreshTokenKey);
+            log('legacy token migration complete');
+          }
         }
-
-        if ((refreshToken == null || refreshToken.isEmpty) &&
-            oldRefreshToken != null &&
-            oldRefreshToken.isNotEmpty) {
-          refreshToken = oldRefreshToken;
-          await _secureStorage.write(
-            key: _refreshTokenKey,
-            value: oldRefreshToken,
-          );
-        }
-
-        await prefs.remove(_accessTokenKey);
-        await prefs.remove(_refreshTokenKey);
+      } else {
+        log('secure storage skipped (no local session)');
       }
 
       if (!ref.mounted) return;
@@ -133,16 +156,18 @@ class AuthDemoNotifier extends Notifier<UserAuthState> {
 
       state = UserAuthState(
         isInitialized: true,
-        isRegistered: prefs.getBool(_registeredKey) ?? false,
+        isRegistered: isRegistered,
         isSignedIn: isSignedIn,
-        hasSeenWelcome: prefs.getBool(_welcomeKey) ?? false,
-        fullName: prefs.getString(_fullNameKey),
-        phoneNumber: prefs.getString(_phoneKey),
-        email: prefs.getString(_emailKey),
+        hasSeenWelcome: hasSeenWelcome,
+        fullName: fullName,
+        phoneNumber: phoneNumber,
+        email: email,
         accessToken: isSignedIn ? accessToken : null,
         refreshToken: isSignedIn ? refreshToken : null,
       );
+      log('auth state initialized');
     } catch (error) {
+      log('auth load failed: $error');
       if (!ref.mounted) return;
 
       state = UserAuthState(
