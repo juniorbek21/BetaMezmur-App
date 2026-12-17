@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:share_plus/share_plus.dart';
 
+import '../data/home_share_service.dart';
+
+import '../../mezmur/data/daily_hymn_reminder_state_provider.dart';
 import '../../mezmur/domain/content_models.dart';
 import '../../../core/constants/app_languages.dart';
 import '../../../core/constants/language_provider.dart';
@@ -34,6 +36,8 @@ class HomeScreen extends ConsumerWidget {
     final isOromo = language == AppLanguage.oromo;
 
     final dailyHymnsAsync = ref.watch(dailyHymnsProvider);
+    final dailyReminderState = ref.watch(dailyHymnReminderStateProvider);
+    final todayKey = DailyHymnSchedule.currentLocalDateKey();
     final allHymnsAsync = ref.watch(contentAllHymnsProvider);
 
     final homeSettings = ref.watch(homeDisplaySettingsProvider);
@@ -94,7 +98,7 @@ class HomeScreen extends ConsumerWidget {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
             ),
-            onSelected: (value) {
+            onSelected: (value) async {
               switch (value) {
                 case 'profile':
                   context.push('/profile');
@@ -108,19 +112,13 @@ class HomeScreen extends ConsumerWidget {
                 case 'about':
                   context.push('/about');
                   break;
-
                 case 'share':
-                  const downloadUrl =
-                      'https://github.com/Megersa21/BetaMezmur-Releases/releases/latest';
-
-                  SharePlus.instance.share(
-                    ShareParams(
-                      text: isOromo
-                          ? 'BetaMezmur — Appii faarfannaa Ortodoksii Tewaahidoo Itoophiyaa Afaan Oromoo fi Afaan Amaaraatiin dubbisuuf qophaa\'e.\n\n📥 Bilbila Android ammayyaa baay\'eedhaaf ARM64 APK buufachuun ni gorfama.\n\nAPKwwan meeshaalee biroof mijatanis as irraa argachuu dandeessu:\n$downloadUrl'
-                          : 'BetaMezmur — የኢትዮጵያ ኦርቶዶክስ ተዋሕዶ መዝሙሮችን በአማርኛ እና በአፋን ኦሮሞ ለማንበብ የተዘጋጀ መተግበሪያ።\n\n📥 ለአብዛኞቹ ዘመናዊ Android ስልኮች ARM64 APK ን እንዲያወርዱ እንመክራለን።\n\nሌሎች የስልክ አይነቶች የሚሆኑ APK አማራጮችም እዚህ ይገኛሉ፦\n$downloadUrl',
-                      subject: 'BetaMezmur',
-                    ),
-                  );
+                  final result = await HomeShareService.shareApp(isOromo: isOromo);
+                  if (!result.ok && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(result.message ?? '')),
+                    );
+                  }
                   break;
               }
             },
@@ -253,7 +251,7 @@ class HomeScreen extends ConsumerWidget {
                 child: Text(
                   isOromo
                       ? 'Faarfannaa Ortodoksii Tewaahidoo Itoophiyaa'
-                      : 'የኢትዮጵያ ኦርቶዶክስ ተዋሕዶ መዝሙር',
+                      : 'የኢትዮጵያ ኦርቶዶክስ ተዋሕዶ መዝሙሮች',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 14,
@@ -319,9 +317,8 @@ class HomeScreen extends ConsumerWidget {
               ),
 
               const SizedBox(height: 24),
-
               // Daily Hymns: loaded from the backend.
-              if (homeSettings.showDailyHymns)
+                            if (homeSettings.showDailyHymns)
                 dailyHymnsAsync.when(
                   loading: () => const Padding(
                     padding: EdgeInsets.all(20),
@@ -330,6 +327,19 @@ class HomeScreen extends ConsumerWidget {
                   error: (error, stackTrace) => const SizedBox.shrink(),
                   data: (dailyHymns) {
                     if (dailyHymns == null) {
+                      return const SizedBox.shrink();
+                    }
+
+                    final morningDismissed = dailyReminderState.isDismissed(
+                      DailyHymnSlot.morning,
+                      todayKey,
+                    );
+                    final eveningDismissed = dailyReminderState.isDismissed(
+                      DailyHymnSlot.evening,
+                      todayKey,
+                    );
+
+                    if (morningDismissed && eveningDismissed) {
                       return const SizedBox.shrink();
                     }
 
@@ -355,23 +365,30 @@ class HomeScreen extends ConsumerWidget {
                           ],
                         ),
                         const SizedBox(height: 14),
-                        _buildDailyHymnCard(
-                          context: context,
-                          hymn: dailyHymns.morningHymn,
-                          isOromo: isOromo,
-                          label: isOromo ? 'Faarfannaa Ganamaa' : 'የጠዋት መዝሙር',
-                          time: '6:00 AM',
-                          icon: Icons.wb_sunny_rounded,
-                        ),
-                        const SizedBox(height: 12),
-                        _buildDailyHymnCard(
-                          context: context,
-                          hymn: dailyHymns.eveningHymn,
-                          isOromo: isOromo,
-                          label: isOromo ? 'Faarfannaa Galgalaa' : 'የማታ መዝሙር',
-                          time: '6:00 PM',
-                          icon: Icons.nights_stay_rounded,
-                        ),
+                        if (!morningDismissed) ...[
+                          _buildDailyHymnCard(
+                            context: context,
+                            ref: ref,
+                            hymn: dailyHymns.morningHymn,
+                            slot: DailyHymnSlot.morning,
+                            isOromo: isOromo,
+                            label: isOromo ? 'Faarfannaa Ganamaa' : 'የጠዋት መዝሙር',
+                            time: '6:00 AM',
+                            icon: Icons.wb_sunny_rounded,
+                          ),
+                          if (!eveningDismissed) const SizedBox(height: 12),
+                        ],
+                        if (!eveningDismissed)
+                          _buildDailyHymnCard(
+                            context: context,
+                            ref: ref,
+                            hymn: dailyHymns.eveningHymn,
+                            slot: DailyHymnSlot.evening,
+                            isOromo: isOromo,
+                            label: isOromo ? 'Faarfannaa Galgalaa' : 'የማታ መዝሙር',
+                            time: '6:00 PM',
+                            icon: Icons.nights_stay_rounded,
+                          ),
                         const SizedBox(height: 24),
                       ],
                     );
@@ -473,6 +490,7 @@ class HomeScreen extends ConsumerWidget {
                 ),
               ),
 
+
               const SizedBox(height: 12),
             ],
           ),
@@ -483,7 +501,9 @@ class HomeScreen extends ConsumerWidget {
 
   Widget _buildDailyHymnCard({
     required BuildContext context,
+    required WidgetRef ref,
     required HymnItem hymn,
+    required DailyHymnSlot slot,
     required bool isOromo,
     required String label,
     required String time,
@@ -518,13 +538,16 @@ class HomeScreen extends ConsumerWidget {
           size: 16,
           color: colors.primary,
         ),
-        onTap: () {
+        onTap: () async {
+          await ref
+              .read(dailyHymnReminderStateProvider.notifier)
+              .markDismissed(slot: slot);
+          if (!context.mounted) return;
           context.push('/hymn/${hymn.id}');
         },
       ),
     );
   }
-
   Widget _buildLanguageCard({
     required BuildContext context,
     required String title,
