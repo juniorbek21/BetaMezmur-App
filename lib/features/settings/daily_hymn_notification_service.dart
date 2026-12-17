@@ -3,6 +3,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
+import '../mezmur/data/daily_hymn_reminder_state_provider.dart';
 import '../mezmur/domain/content_models.dart';
 
 class DailyHymnPermissionStatus {
@@ -70,11 +71,105 @@ class DailyHymnNotificationService {
     await _notifications.initialize(
       settings: initializationSettings,
       onDidReceiveNotificationResponse: (response) {
-        _onNotificationTap?.call(response.payload);
+        handleNotificationResponse(response);
       },
     );
 
     _initialized = true;
+  }
+
+  @visibleForTesting
+  Future<void> handleNotificationResponse(
+    NotificationResponse response,
+  ) async {
+    await dismissNotificationResponse(response);
+    _onNotificationTap?.call(response.payload);
+  }
+
+  Future<void> dismissNotificationResponse(
+    NotificationResponse response,
+  ) async {
+    final id = response.id;
+    if (id != null) {
+      await _notifications.cancel(id: id);
+      return;
+    }
+
+    final payload = normalizePayload(response.payload);
+    if (payload != null) {
+      await dismissNotificationByPayload(payload);
+    }
+  }
+
+  @visibleForTesting
+  Future<void> dismissNotificationByPayload(String payload) async {
+    if (!_initialized) return;
+    final targetHymnId = normalizePayload(payload);
+    if (targetHymnId == null) return;
+    final pending = await _notifications.pendingNotificationRequests();
+    for (final request in pending) {
+      if (normalizePayload(request.payload) == targetHymnId) {
+        await _notifications.cancel(id: request.id);
+      }
+    }
+  }
+
+  /// Returns a trimmed hymn id payload, or null when missing/invalid.
+  /// Compatible with legacy "<hymnId>" and "<hymnId>|<slot>" and
+  /// "<hymnId>|<slot>|<yyyy-MM-dd>" formats.
+  static String? normalizePayload(String? payload) {
+    final normalized = payload?.trim();
+    if (normalized == null || normalized.isEmpty) return null;
+    final pipe = normalized.indexOf('|');
+    final hymnId = (pipe >= 0 ? normalized.substring(0, pipe) : normalized).trim();
+    if (hymnId.isEmpty) return null;
+    return hymnId;
+  }
+
+  static DailyHymnSlot? payloadSlot(String? payload) {
+    final normalized = payload?.trim();
+    if (normalized == null || normalized.isEmpty) return null;
+    final parts = normalized.split('|');
+    if (parts.length < 2) return null;
+    switch (parts[1].trim()) {
+      case 'morning':
+        return DailyHymnSlot.morning;
+      case 'evening':
+        return DailyHymnSlot.evening;
+      default:
+        return null;
+    }
+  }
+
+  static String? payloadDateKey(String? payload) {
+    final normalized = payload?.trim();
+    if (normalized == null || normalized.isEmpty) return null;
+    final parts = normalized.split('|');
+    if (parts.length < 3) return null;
+    final date = parts[2].trim();
+    return RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date) ? date : null;
+  }
+
+  static bool shouldDismissReminderForPayload(
+    String? payload, {
+    required String todayKey,
+  }) {
+    final dateKey = payloadDateKey(payload);
+    // Legacy/no-date payloads remain compatible.
+    if (dateKey == null) return true;
+    return dateKey == todayKey;
+  }
+
+  static String buildPayload({
+    required String hymnId,
+    required DailyHymnSlot slot,
+    String? dateKey,
+  }) {
+    final slotName = slot == DailyHymnSlot.morning ? 'morning' : 'evening';
+    if (dateKey == null || dateKey.isEmpty) {
+      return '$hymnId|$slotName';
+    }
+    return '$hymnId|$slotName|$dateKey';
   }
 
   Future<DailyHymnPermissionStatus> requestPermissions() async {
@@ -222,32 +317,33 @@ class DailyHymnNotificationService {
     try {
       await scheduleAll(scheduleMode);
     } catch (error) {
-      if (scheduleMode == AndroidScheduleMode.exactAllowWhileIdle) {
-        // Retry with inexact scheduling when exact alarms are not permitted.
-        final pendingAfterFailure = await _notifications.pendingNotificationRequests();
-        for (final notification in pendingAfterFailure) {
-          if (notification.id >= _notificationIdOffset &&
-              notification.id < _notificationIdOffset + 10000000) {
-            await _notifications.cancel(id: notification.id);
-          }
+      if (scheduleMode != AndroidScheduleMode.exactAllowWhileIdle) rethrow;
+
+      debugPrint(
+        'Exact alarm scheduling failed, falling back to inexact: $error',
+      );
+
+      final pendingAfterFailure = await _notifications.pendingNotificationRequests();
+      for (final notification in pendingAfterFailure) {
+        if (notification.id >= _notificationIdOffset &&
+            notification.id < _notificationIdOffset + 10000000) {
+          await _notifications.cancel(id: notification.id);
         }
-        await scheduleAll(AndroidScheduleMode.inexactAllowWhileIdle);
-        return;
       }
-      rethrow;
+
+      await scheduleAll(AndroidScheduleMode.inexactAllowWhileIdle);
     }
   }
 
-  Future<List<PendingNotificationRequest>> pendingDailyHymnNotifications() async {
-    if (!_initialized) return const <PendingNotificationRequest>[];
-    final pending = await _notifications.pendingNotificationRequests();
-    return pending
-        .where(
-          (notification) =>
-              notification.id >= _notificationIdOffset &&
-              notification.id < _notificationIdOffset + 10000000,
-        )
-        .toList(growable: false);
+  static ({String title, String body}) buildNotificationContent({
+    required bool isMorning,
+    required bool isOromo,
+    required String hymnTitle,
+  }) {
+    final title = isOromo
+        ? (isMorning ? 'Faarfannaa Ganama' : 'Faarfannaa Galgalaa')
+        : (isMorning ? 'የጠዋት መዝሙር' : 'የማታ መዝሙር');
+    return (title: title, body: hymnTitle);
   }
 
   Future<void> _scheduleHymn({
@@ -260,20 +356,24 @@ class DailyHymnNotificationService {
     required bool isOromo,
     required AndroidScheduleMode androidScheduleMode,
   }) async {
-    final notificationTitle = isOromo
-        ? (isMorning ? 'Faaruu Ganamaa' : 'Faaruu Galgalaa')
-        : (isMorning ? 'የጠዋት መዝሙር' : 'የማታ መዝሙር');
-
-    final notificationBody = isOromo
-        ? 'Faaruu Lakkoofsa $hymnNumber: $hymnTitle'
-        : 'መዝሙር ቁጥር $hymnNumber: $hymnTitle';
+    final content = buildNotificationContent(
+      isMorning: isMorning,
+      isOromo: isOromo,
+      hymnTitle: hymnTitle,
+    );
 
     await _notifications.zonedSchedule(
       id: id,
       scheduledDate: scheduledDate,
-      title: notificationTitle,
-      body: notificationBody,
-      payload: hymnId,
+      title: content.title,
+      body: content.body,
+      payload: buildPayload(
+        hymnId: hymnId,
+        slot: isMorning ? DailyHymnSlot.morning : DailyHymnSlot.evening,
+        dateKey: DailyHymnSchedule.dateKey(
+          DateTime(scheduledDate.year, scheduledDate.month, scheduledDate.day),
+        ),
+      ),
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
           'daily_hymn_notifications',
@@ -297,15 +397,22 @@ class DailyHymnNotificationService {
   }
 
   Future<String?> getNotificationLaunchPayload() async {
+    final response = await getNotificationLaunchResponse();
+    return response?.payload;
+  }
+
+  Future<NotificationResponse?> getNotificationLaunchResponse() async {
     if (!_initialized) return null;
 
-    final launchDetails = await _notifications
-        .getNotificationAppLaunchDetails();
+    final launchDetails = await _notifications.getNotificationAppLaunchDetails();
+    return launchResponseFromDetails(launchDetails);
+  }
 
-    if (launchDetails?.didNotificationLaunchApp != true) {
-      return null;
-    }
-
-    return launchDetails?.notificationResponse?.payload;
+  @visibleForTesting
+  static NotificationResponse? launchResponseFromDetails(
+    NotificationAppLaunchDetails? launchDetails,
+  ) {
+    if (launchDetails?.didNotificationLaunchApp != true) return null;
+    return launchDetails?.notificationResponse;
   }
 }
